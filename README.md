@@ -6,9 +6,19 @@
 
 
 
-- PyPi link: 
+- PyPi link: [https://pypi.org/project/cuaboss/](https://pypi.org/project/cuaboss/)
 
 
+
+## Demo
+
+
+
+&nbsp;
+
+&nbsp;
+
+## Why
 
 ChatGPT, Claude and Gemini live in the browser. Your computer doesn't. cuaboss closes the gap: a tiny local server that gives any of them computer use (screenshot, click, type, keys, scroll) on *your* machine, through a single tunnel.
 
@@ -111,6 +121,14 @@ When ready, create the GitHub Release and trigger the production PyPI workflow:
 ```powershell
 .\scripts\release.ps1 -Version 0.1.0 -Publish
 ```
+
+Alternatively, publish directly from PowerShell with a PyPI API token. The script prompts privately for it (or reads `PYPI_TOKEN` from the current process), never commits or prints it:
+
+```powershell
+.\scripts\publish-pypi.ps1 -Publish
+```
+
+Use a project-scoped token for `cuaboss` after the project exists. For the very first upload, an account-scoped token is required; create it in [PyPI API token settings](https://pypi.org/manage/account/token/). Do not paste the token into chat, source code, or a `.env` file.
 
 The publishing scripts require the authenticated [GitHub CLI](https://cli.github.com/). Every new release must use a version that has never previously been uploaded to that package index; keep `pyproject.toml` and `cuaboss/__init__.py` in sync.
 
