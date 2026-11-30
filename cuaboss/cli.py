@@ -1,6 +1,8 @@
 import argparse
+import ctypes
 import os
 import secrets
+import shutil
 import sys
 from pathlib import Path
 
@@ -9,6 +11,103 @@ from .desktop import Desktop
 from .server import serve
 
 CONF = Path.home() / ".cuaboss" / "secret"
+
+
+class _Style:
+    """Small ANSI styling helper with a clean plain-text fallback."""
+
+    def __init__(self, enabled):
+        self.enabled = enabled
+
+    def __call__(self, text, code):
+        return f"\033[{code}m{text}\033[0m" if self.enabled else text
+
+    def bold(self, text):
+        return self(text, "1")
+
+    def cyan(self, text):
+        return self(text, "1;36")
+
+    def green(self, text):
+        return self(text, "1;32")
+
+    def yellow(self, text):
+        return self(text, "1;33")
+
+    def dim(self, text):
+        return self(text, "2")
+
+
+def _enable_color():
+    if os.environ.get("NO_COLOR") is not None or not sys.stdout.isatty():
+        return False
+    if not sys.platform.startswith("win"):
+        return os.environ.get("TERM") != "dumb"
+    try:
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.GetStdHandle(-11)  # STD_OUTPUT_HANDLE
+        mode = ctypes.c_ulong()
+        if not kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+            return False
+        return bool(kernel32.SetConsoleMode(handle, mode.value | 0x0004))
+    except (AttributeError, OSError):
+        return False
+
+
+def startup_text(screen, mcp_url, *, public, tunnel_failed=False, color=None, width=None):
+    """Render the startup card. Kept separate so it stays easy to snapshot-test."""
+    style = _Style(_enable_color() if color is None else color)
+    columns = width or shutil.get_terminal_size((100, 24)).columns
+    rule_width = max(36, min(columns - 4, 112))
+    rule = "=" * rule_width
+    soft_rule = "-" * rule_width
+    size = f"{screen['width']} x {screen['height']}"
+    scope = "PUBLIC HTTPS" if public else "LOCAL ONLY"
+
+    lines = [
+        "",
+        f"  {style.cyan('CUABOSS')}  {style.dim('One bridge. Three assistants. Your desktop.')}",
+        f"  {rule}",
+        f"  {style.green('[ LIVE ]')}  Screen {style.bold(size)}  |  {style.bold(scope)}",
+        f"  {rule}",
+        "",
+        f"  {style.bold('MCP ENDPOINT')}",
+        f"  {style.dim('Use this one URL for ChatGPT, Claude, and Gemini.')}",
+        f"  {style.cyan(mcp_url)}",
+        "",
+        f"  {style.bold('CONNECT')}",
+        f"  {soft_rule}",
+        f"  {style.bold('[1] ChatGPT')}  Plugins > + > Add custom MCP server",
+        "               Paste the endpoint above  |  Authentication: None",
+        "",
+        f"  {style.bold('[2] Claude')}   Settings > Connectors > Add custom connector",
+        "               Paste the endpoint above",
+        "",
+        f"  {style.bold('[3] Gemini')}   Run in Gemini CLI:",
+        '               gemini mcp add --transport http cuaboss "<endpoint above>"',
+        f"  {soft_rule}",
+    ]
+
+    if not public:
+        if tunnel_failed:
+            lines.extend([
+                "",
+                f"  {style.yellow('[ TUNNEL NOT FOUND ]')} Install cloudflared or ngrok, then rerun.",
+                "  Or keep this server local and connect it through Secure MCP Tunnel.",
+            ])
+        else:
+            lines.extend([
+                "",
+                f"  {style.yellow('[ LOCAL MODE ]')} Web assistants need your own HTTPS or Secure MCP Tunnel.",
+            ])
+
+    lines.extend([
+        "",
+        f"  {style.yellow('[ SECURITY ]')} This endpoint is a password. Anyone with it controls this machine.",
+        "  Move the mouse into a screen corner to abort. Press Ctrl+C to stop.",
+        "",
+    ])
+    return "\n".join(lines)
 
 
 def get_secret(rotate=False):
@@ -39,23 +138,17 @@ def main(argv=None):
     local = f"http://127.0.0.1:{a.port}/{secret}"
     base, proc = (None, None) if a.no_tunnel else tunnel.start(a.port)
 
-    print("\n  cuaboss is running. Screen:", desk.screen_size())
-    print("  Move the mouse into a screen corner to abort any action.\n")
     if base:
         pub = f"{base}/{secret}"
-        print("  ChatGPT  Settings > Connectors > Advanced > Developer mode > Create:")
-        print(f"           MCP server URL: {pub}/mcp   (auth: none)")
-        print("  Claude   Settings > Connectors > Add custom connector:")
-        print(f"           {pub}/mcp")
-        print(f"  Gemini   gemini mcp add --transport http cuaboss {pub}/mcp")
-        print(f"           (or OpenAPI: {pub}/openapi.json)")
-        print(f"  Check    {pub}/screenshot.png\n")
+        output = startup_text(desk.screen_size(), f"{pub}/mcp", public=True)
     else:
-        print(f"  Local MCP URL: {local}/mcp")
-        if not a.no_tunnel:
-            print("  No tunnel started. Install cloudflared (or ngrok) and rerun, or run:")
-            print(f"    cloudflared tunnel --url http://127.0.0.1:{a.port}")
-    print("  The URL contains your secret. Anyone with it controls this machine.\n")
+        output = startup_text(
+            desk.screen_size(),
+            f"{local}/mcp",
+            public=False,
+            tunnel_failed=not a.no_tunnel,
+        )
+    print(output)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

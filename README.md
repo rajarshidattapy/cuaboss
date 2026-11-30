@@ -20,7 +20,7 @@ Every assistant has its own plugin format. cuaboss speaks the one they all conve
 | Assistant | How it connects |
 |---|---|
 | ChatGPT | Developer mode connector, MCP URL |
-| Claude | Custom connector, same MCP URL, plus the skill in `skills/claude-cuaboss` |
+| Claude | Custom connector, same MCP URL |
 | Gemini | Gemini CLI via `gemini mcp add`, or OpenAPI for function calling |
 
 ## Run it (2 minutes)
@@ -31,9 +31,9 @@ winget install cloudflared      # or: winget install cloudflared / apt install c
 cuaboss
 ```
 
-It prints one secret URL and the exact setup line for each assistant. macOS: grant your terminal Screen Recording and Accessibility. Linux: X11 session (plus `xclip` for non-ASCII typing).
+It prints one shared MCP endpoint and shows where to paste it for each assistant. macOS: grant your terminal Screen Recording and Accessibility. Linux: X11 session (plus `xclip` for non-ASCII typing).
 
-Then, in ChatGPT: *Settings > Connectors > Advanced > Developer mode > Create*, paste `https://<tunnel>/<secret>/mcp`, auth none. Ask: "take a screenshot and open my browser."
+Then, in ChatGPT: *Plugins > + > Add custom MCP server*, paste `https://<tunnel>/<secret>/mcp`, auth none. Ask: "take a screenshot and open my browser."
 
 ## Tools
 
