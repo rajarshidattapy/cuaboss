@@ -1,0 +1,16 @@
+[project]
+name = "cuaboss"
+version = "0.1.0"
+description = "One server, three assistants: let ChatGPT, Claude and Gemini use your desktop."
+requires-python = ">=3.9"
+dependencies = ["pyautogui>=0.9.54", "pillow>=10"]
+
+[project.scripts]
+cuaboss = "cuaboss.cli:main"
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["cuaboss"]
