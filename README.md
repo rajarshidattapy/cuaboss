@@ -5,14 +5,9 @@
 <img width="2172" height="724" alt="Cuaboss Blue Pixel Puzzle Banner" src="https://github.com/user-attachments/assets/e76bf9bf-48dd-4cd2-8b1e-a902c7cb2f3a" />
 
 
-
-- PyPi link: [https://pypi.org/project/cuaboss/](https://pypi.org/project/cuaboss/)
-
-
-
 ## Demo
 
-
+https://github.com/user-attachments/assets/0fe8b7e7-9e0c-42fd-8572-302fcfcd1a11
 
 &nbsp;
 
