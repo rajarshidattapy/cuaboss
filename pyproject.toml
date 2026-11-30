@@ -2,14 +2,45 @@
 name = "cuaboss"
 version = "0.1.0"
 description = "One server, three assistants: let ChatGPT, Claude and Gemini use your desktop."
+readme = "README.md"
 requires-python = ">=3.9"
-dependencies = ["pyautogui>=0.9.54", "pillow>=10"]
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Rajarshi Datta" }]
+keywords = ["mcp", "computer-use", "desktop-automation", "chatgpt", "claude", "gemini"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Desktop Environment",
+]
+dependencies = [
+    "pyautogui>=0.9.54",
+    "pillow>=10",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+release = ["build>=1.2", "twine>=5"]
 
 [project.scripts]
 cuaboss = "cuaboss.cli:main"
 
+[project.urls]
+Homepage = "https://github.com/rajarshidattapy/cuaboss"
+Repository = "https://github.com/rajarshidattapy/cuaboss"
+Issues = "https://github.com/rajarshidattapy/cuaboss/issues"
+
 [build-system]
-requires = ["setuptools>=61"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
