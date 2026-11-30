@@ -27,7 +27,7 @@ Every assistant has its own plugin format. cuaboss speaks the one they all conve
 
 ```bash
 pip install -e .
-brew install cloudflared      # or: winget install cloudflared / apt install cloudflared. ngrok also works
+winget install cloudflared      # or: winget install cloudflared / apt install cloudflared. ngrok also works
 cuaboss
 ```
 
