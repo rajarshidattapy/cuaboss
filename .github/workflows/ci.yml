@@ -11,11 +11,16 @@ permissions:
 jobs:
   test:
     name: Python ${{ matrix.python-version }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runs-on }}
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.9", "3.14"]
+        include:
+          # 3.9 is no longer published for ubuntu-latest (26.04), pin it to 22.04
+          - python-version: "3.9"
+            runs-on: ubuntu-22.04
+          - python-version: "3.14"
+            runs-on: ubuntu-latest
 
     steps:
       - uses: actions/checkout@v6
