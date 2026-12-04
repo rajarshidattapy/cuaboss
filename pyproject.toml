@@ -29,6 +29,9 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
+fast = ["mss>=9"]
+ocr = ["pytesseract>=0.3"]
+windows = ["uiautomation>=2"]
 release = ["build>=1.2", "twine>=5"]
 
 [project.scripts]
