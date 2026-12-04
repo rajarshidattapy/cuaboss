@@ -109,7 +109,10 @@ def _focus(desktop, el, args):
         desktop.click(cx, cy)
         desktop.settle(timeout=0.5) if hasattr(desktop, "settle") else None
         again = p.find(el.name, role=args.get("role"), limit=1, refresh=True, min_score=0.9)
-        if not again or again[0].focused is not False:
+        if not again:
+            # the field vanished after the click (dialog, navigation): do not select-all/type into whatever has focus
+            raise ToolError(f"{el.name!r} disappeared after clicking it; the screen changed")
+        if again[0].focused is not False:
             return  # focused, or the backend cannot tell (None): trust the click
         el = again[0]
     raise ToolError(f"could not focus {el.name!r} after 3 clicks")

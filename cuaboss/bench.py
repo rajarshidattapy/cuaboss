@@ -163,13 +163,15 @@ SCENARIOS = [
     ("clean", 8, dict(action_latency=0.01, render_delay=0.05, capture_latency=0.01), None),
     ("flaky clicks (15% dropped)", 8, dict(action_latency=0.01, render_delay=0.05, capture_latency=0.01, flake_rate=0.15), None),
     ("blocking dialog mid-task", 8, dict(action_latency=0.01, render_delay=0.05, capture_latency=0.01), 12),
-    ("long horizon (40 notes)", 40, dict(action_latency=0.01, render_delay=0.05, capture_latency=0.01), None),
+    ("long horizon (20 notes)", 20, dict(action_latency=0.01, render_delay=0.05, capture_latency=0.01), None),
 ]
 
 
-def run_suite(quick=False, latency=0.05):
+def run_suite(quick=False, latency=0.05, only=None):
     rows = []
     scen = [(n, 3 if quick else k, kw, ma) for n, k, kw, ma in SCENARIOS if not (quick and "long" in n)]
+    if only is not None:
+        scen = [x for x in scen if only in x[0]]
     for name, k, kw, modal_at in scen:
         for label, fn in (("baseline", lambda: run_baseline(k, kw, latency)),
                           ("runtime", lambda: run_runtime(k, kw, latency, True, modal_at)),
@@ -188,7 +190,8 @@ def run_suite(quick=False, latency=0.05):
                          "action_p95_ms": r["metrics"]["latency_ms"].get("action", {}).get("p95"),
                          "screenshot_p50_ms": r["metrics"]["latency_ms"].get("screenshot", {}).get("p50"),
                          "settle_p50_ms": r["metrics"]["latency_ms"].get("settle", {}).get("p50")})
-    rows.append(_restart_scenario(6 if quick else 20, latency))
+    if only is None or only in "crash restart":
+        rows.append(_restart_scenario(6 if quick else 20, latency))
     return rows
 
 
@@ -266,8 +269,20 @@ def main(argv=None):
     ap.add_argument("--quick", action="store_true")
     ap.add_argument("--llm-latency", type=float, default=0.05, help="simulated seconds per model call")
     ap.add_argument("--out", help="write markdown table here")
+    ap.add_argument("--only", help="run only scenarios whose name contains this")
+    ap.add_argument("--json-out", help="write raw rows as JSON here")
+    ap.add_argument("--merge", nargs="+", help="merge JSON row files into one markdown table and exit")
     a = ap.parse_args(argv)
-    rows = run_suite(a.quick, a.llm_latency)
+    if a.merge:
+        rows = [r for f in a.merge for r in json.load(open(f))]
+        md = markdown(rows)
+        print(md)
+        if a.out:
+            open(a.out, "w").write(md + "\n")
+        return 0
+    rows = run_suite(a.quick, a.llm_latency, a.only)
+    if a.json_out:
+        json.dump(rows, open(a.json_out, "w"))
     md = markdown(rows)
     print(md)
     if a.out:

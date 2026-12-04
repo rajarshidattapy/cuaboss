@@ -125,15 +125,73 @@ def get_secret(rotate=False):
     return s
 
 
+STATE_DB = Path.home() / ".cuaboss" / "tasks.db"
+
+
+def _build_perceiver(desk, omniparser_url=None):
+    from .perception import OmniParserProvider, Perceiver, default_providers
+    providers = default_providers()
+    if omniparser_url:
+        providers.append(OmniParserProvider(endpoint=omniparser_url))
+    return Perceiver(desk, providers)
+
+
+def run_cmd(argv):
+    """`cuaboss run "goal"`: run a long-horizon task locally with your own models (see README)."""
+    import json
+    from .agent import Runtime
+    from .memory import TaskStore
+    from .models import from_env
+    from .reliability import ApprovalGate, terminal_approver
+    ap = argparse.ArgumentParser(prog="cuaboss run")
+    ap.add_argument("goal", nargs="?", default="")
+    ap.add_argument("--resume", metavar="TASK_ID", help="continue a task that was interrupted")
+    ap.add_argument("--db", default=str(STATE_DB))
+    ap.add_argument("--omniparser-url")
+    ap.add_argument("--yes-sensitive", action="store_true", help="skip approval prompts (dangerous)")
+    a = ap.parse_args(argv)
+    router = from_env()
+    if router is None:
+        print("Set CUABOSS_REASONING_MODEL and/or CUABOSS_FAST_MODEL (e.g. anthropic:claude-sonnet-4-5, openai:gpt-4.1, ollama:qwen2.5vl).")
+        return 2
+    if not (a.goal or a.resume):
+        ap.error("give a goal or --resume TASK_ID")
+    Path(a.db).parent.mkdir(parents=True, exist_ok=True)
+    desk = Desktop()
+    desk.perceiver = _build_perceiver(desk, a.omniparser_url)
+    gate = ApprovalGate(None if a.yes_sensitive else terminal_approver)
+    if a.yes_sensitive:
+        gate.policy.allow_all = True
+    rt = Runtime(desk, router, TaskStore(a.db), gate=gate)
+    res = rt.run(a.goal, task_id=a.resume)
+    print(json.dumps({k: v for k, v in res.to_dict().items() if k != "metrics"}, indent=2))
+    return 0 if res.status == "done" else 1
+
+
 def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0] == "run":
+        return run_cmd(argv[1:])
+    if argv and argv[0] == "bench":
+        from .bench import main as bench_main
+        return bench_main(argv[1:])
     ap = argparse.ArgumentParser(prog="cuaboss", description="Let ChatGPT, Claude and Gemini use this desktop.")
     ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--approve-sensitive", action="store_true",
+                    help="ask in this terminal before sensitive actions (payments, deletes, passwords...)")
+    ap.add_argument("--no-perception", action="store_true", help="disable accessibility/OCR element tools")
+    ap.add_argument("--omniparser-url", help="HTTP endpoint wrapping OmniParser for visual grounding")
     ap.add_argument("--no-tunnel", action="store_true", help="local only, bring your own tunnel")
     ap.add_argument("--rotate-secret", action="store_true", help="new secret URL")
     a = ap.parse_args(argv)
 
     secret = get_secret(a.rotate_secret)
     desk = Desktop()
+    if not a.no_perception:
+        desk.perceiver = _build_perceiver(desk, a.omniparser_url)
+    if a.approve_sensitive:
+        from .reliability import ApprovalGate, terminal_approver
+        desk.guard = ApprovalGate(terminal_approver)
     srv = serve(desk, secret, a.port)
     local = f"http://127.0.0.1:{a.port}/{secret}"
     base, proc = (None, None) if a.no_tunnel else tunnel.start(a.port)
