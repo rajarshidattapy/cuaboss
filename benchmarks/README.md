@@ -40,5 +40,18 @@ a real OS, a real accessibility tree, OCR accuracy or real model latency. Every 
 mouse to random points and reads the position back. Resources uses real capture and your real a11y/OCR providers.
 Grant Screen Recording and Accessibility on macOS first.
 
-End-to-end completion with a real model and real apps is not scripted: it needs your task and success check. Use `cuaboss run`
-and the task store (`~/.cuaboss`) records each attempt.
+## Real-desktop extras (not part of `run_all.py`)
+
+```
+python benchmarks/bench_idle.py --target real --server --note "laptop idle"
+set CUABOSS_REASONING_MODEL=anthropic:claude-sonnet-4-5
+python benchmarks/bench_real_tasks.py --target real --list
+python benchmarks/bench_real_tasks.py --target real -n 3 --note "laptop real tasks"
+```
+
+- `bench_idle.py`: CPU/RSS while cuaboss waits for a request (desktop + perceiver, and with `--server` the real server process).
+  It also samples a control phase with nothing running. On Windows `psutil` CPU readings are quantised to the ~15 ms timer tick,
+  so the control alone shows several percent: judge cuaboss by the difference from the control, not the raw number.
+- `bench_real_tasks.py`: runs full tasks through `Runtime` with your real model. Completed = Runtime says done AND the result
+  checks out (expected files, or a y/N question for the calculator task). Takes over mouse and keyboard; custom tasks via `--tasks-file`.
+  Costs model calls: start with `-n 1`.

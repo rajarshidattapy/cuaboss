@@ -135,6 +135,10 @@ def _headline(r: dict) -> str:
         if b == "e2e":
             o = res["overall"]
             return f"{o['ok']}/{o['n']} tasks completed ({100 * o['rate']:.1f}%, CI {o['ci95'][0]:.3f}-{o['ci95'][1]:.3f})"
+        if b == "idle":
+            h = res["headline"]
+            return (f"idle {h['phase']}: CPU mean {h['cpu_core_percent_mean']}% p95 {h['cpu_core_percent_p95']}% of a core "
+                    f"(floor {h['floor_core_percent_mean']}%), RSS {h['rss_mb_mean']} MB")
         if b == "resources":
             return (f"RSS peak {res['rss_mb']['peak']} MB, CPU mean {res['cpu_percent']['mean']}% "
                     f"p95 {res['cpu_percent']['p95']}%")
