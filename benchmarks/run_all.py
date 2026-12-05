@@ -3,6 +3,7 @@
     python benchmarks/run_all.py                  # mock desktop, a few minutes
     python benchmarks/run_all.py --quick          # smoke run, about a minute
     python benchmarks/run_all.py --target real    # latency, reliability and resources on your real desktop
+    python benchmarks/run_all.py --target real --allow-input --click-xy 400,300   # also time real clicks/typing
     python benchmarks/run_all.py --note "after OCR change"
 
 Results land in benchmarks/results/ (RESULTS.md is the table, history.jsonl and per-run JSON are the raw data).
@@ -21,10 +22,15 @@ def main():
     ap.add_argument("--quick", action="store_true")
     ap.add_argument("--note", default="")
     ap.add_argument("--no-record", action="store_true")
+    ap.add_argument("--allow-input", action="store_true", help="real target: let the latency bench click and type")
+    ap.add_argument("--click-xy", default="400,300", help="with --allow-input: where to click")
     a = ap.parse_args()
     q = a.quick
     common = ["--target", a.target, "--note", a.note] + (["--no-record"] if a.no_record else [])
-    jobs = [("bench_latency.py", ["-n", "30" if q else "200"]),
+    latency_args = ["-n", "30" if q else "200"]
+    if a.allow_input:
+        latency_args += ["--allow-input", "--click-xy", a.click_xy]
+    jobs = [("bench_latency.py", latency_args),
             ("bench_reliability.py", ["-n", "40" if q else "300"]),
             ("bench_resources.py", ["--seconds", "10" if q else "60", "--idle-seconds", "2" if q else "5"])]
     if a.target == "mock":
