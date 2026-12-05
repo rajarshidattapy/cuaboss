@@ -6,3 +6,5 @@ dist/
 .venv/
 .vercel
 .pytest_cache/
+*.whl
+docs/*.tmp.md

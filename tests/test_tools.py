@@ -78,3 +78,12 @@ def test_approval_gate_blocks_sensitive_actions(desk):
         T.call(desk, "type", {"text": "my password is hunter2"})
     desk.guard = ApprovalGate(lambda r: True)
     T.call(desk, "type", {"text": "my password is hunter2"})
+
+
+def test_type_into_never_types_when_a_dialog_covers_the_field(desk):
+    T.call(desk, "click_element", {"query": "New note"})
+    T.call(desk, "type_into", {"query": "Title", "text": "keep me"})
+    desk.inject_modal()
+    with pytest.raises(T.ToolError):
+        T.call(desk, "type_into", {"query": "Body", "text": "x"})
+    assert desk.fields["Title"] == "keep me"  # was not wiped by a stray select-all

@@ -53,12 +53,30 @@ Then, in ChatGPT: *Plugins &gt; + &gt; Add custom MCP server*, paste `https://<t
 
 Every action returns a fresh screenshot so the model sees what happened. Coordinates live in the screenshot's space and are scaled to your real screen.
 
+## Long-horizon runtime (branch `runtime-upgrade`)
+
+cuaboss is still the same MCP + OpenAPI bridge, with every original tool and schema intact. On top of it:
+
+**Faster.** Actions wait for the screen to stop changing (`settle`) instead of a fixed 0.4 s, reuse the frame it just captured for the response screenshot, and encode PNGs without the slow `optimize` pass. `mss` is used for capture when installed (`pip install cuaboss[fast]`). Every action tool takes optional `screenshot: false` and `settle: false`. New `batch` tool runs a list of actions in one round trip and returns one screenshot.
+
+**Semantic targeting.** `find_element`, `click_element`, `type_into`, `ui_elements` resolve "Save button" through accessibility trees (Windows UIA, macOS AX, Linux AT-SPI), OCR (pytesseract) and visual grounding (OmniParser, via `--omniparser-url` or an in-process callable), ranked with accessibility first. `type_into` confirms keyboard focus when the backend reports it and refuses to type if a dialog covers the field.
+
+**Long-horizon runtime.** `cuaboss run "goal"` plans milestones once, executes steps with postconditions, retries locally with backoff, asks a reasoning model to diagnose only after a local retry fails, replans when the plan is wrong, and verifies completion with a separate verifier prompt. State lives in SQLite (`~/.cuaboss/tasks.db`): milestones form a tree, every action is logged, and `cuaboss run --resume TASK_ID` continues after a crash from the failing step. Budgets cap actions, retries and replans.
+
+**Model routing.** Model-agnostic: reasoning tier (plan, replan, diagnose, verify) and fast tier (choose next batch). Set `CUABOSS_REASONING_MODEL` and `CUABOSS_FAST_MODEL` to `anthropic:<model>`, `openai:<model>` or `ollama:<model>` (any OpenAI-compatible server via `CUABOSS_*_BASE_URL`), or pass your own callable in Python. Steps that already name a tool run with no model call.
+
+**Safety.** `cuaboss --approve-sensitive` asks in your terminal before payments, deletes, passwords, destructive key combos and similar. In `cuaboss run` approval is on by default and fails closed.
+
+**Benchmarks and tests.** `python -m cuaboss.bench` and [docs/BENCHMARKS.md](docs/BENCHMARKS.md) (simulated desktop, read the caveats there). `python -m pytest -q` runs 50+ tests against a mock desktop, including crash-and-resume and dialog recovery.
+
+**Not done / unverified.** The UIA, AX and AT-SPI providers and OCR were written against those libraries' APIs but never run on a real Windows, macOS or Linux desktop. OmniParser needs a small HTTP wrapper you host (contract in `perception.py`). Settle is a heuristic: a page that stays blank while loading can look stable, so use postconditions. Approval patterns are keyword based. No real-model task-success numbers exist yet.
+
 ## Safety (read this)
 
 - The secret in the URL is the only auth. Anyone with it controls your machine. `cuaboss --rotate-secret` makes a new one.
 - Fail-safe: slam the mouse into a screen corner to abort.
 - Stop the process and the tunnel dies with it.
-- MVP: no allowlists, no per-action approval yet.
+- Per-action approval: `cuaboss --approve-sensitive` (keyword based). No app allowlist yet.
 
 ## Roadmap
 
