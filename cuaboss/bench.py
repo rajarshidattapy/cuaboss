@@ -244,6 +244,8 @@ def _restart_scenario(n, latency):
         tid = rt.store.list_tasks()[0]["id"]
     d.click = orig
     rt2, _ = make_runtime(d, latency, TaskStore(path))
+    # The injected crash occurs before the click, so retry is known to be safe here.
+    rt2.store.resolve_action(tid, "retry")
     res = rt2.run("", task_id=tid)
     ok = res.status == "done" and d.notes == [f"N{i}" for i in range(1, n + 1)]
     return {"scenario": f"crash + restart recovery ({n} notes)", "variant": "runtime", "ok": ok,

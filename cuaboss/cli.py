@@ -163,15 +163,86 @@ def run_cmd(argv):
     if a.yes_sensitive:
         gate.policy.allow_all = True
     rt = Runtime(desk, router, TaskStore(a.db), gate=gate)
-    res = rt.run(a.goal, task_id=a.resume)
+    from .worker import desktop_lock
+    with desktop_lock(a.db):
+        res = rt.run(a.goal, task_id=a.resume)
     print(json.dumps({k: v for k, v in res.to_dict().items() if k != "metrics"}, indent=2))
     return 0 if res.status == "done" else 1
+
+
+def task_cmd(argv):
+    """Submit, inspect, resolve, or run durable desktop tasks."""
+    import json
+    from .memory import TaskStore
+    ap = argparse.ArgumentParser(prog="cuaboss task")
+    ap.add_argument("--db", default=str(STATE_DB))
+    sub = ap.add_subparsers(dest="command", required=True)
+    submit = sub.add_parser("submit")
+    submit.add_argument("goal")
+    status = sub.add_parser("status")
+    status.add_argument("task_id", nargs="?")
+    resolve = sub.add_parser("resolve")
+    resolve.add_argument("task_id")
+    resolve.add_argument("resolution", choices=["retry", "completed"])
+    worker = sub.add_parser("work")
+    worker.add_argument("--once", action="store_true")
+    worker.add_argument("--omniparser-url")
+    remember = sub.add_parser("remember")
+    remember.add_argument("content")
+    sub.add_parser("memories")
+    forget = sub.add_parser("forget")
+    forget.add_argument("memory_id", type=int)
+    a = ap.parse_args(argv)
+    Path(a.db).parent.mkdir(parents=True, exist_ok=True)
+    store = TaskStore(a.db)
+    try:
+        if a.command == "submit":
+            print(json.dumps({"task_id": store.create_task(a.goal, status="queued"), "status": "queued"}))
+        elif a.command == "status":
+            value = store.resume_state(a.task_id) if a.task_id else store.list_tasks()
+            if a.task_id:
+                value["uncertain_action"] = store.pending_action(a.task_id)
+            print(json.dumps(value, indent=2))
+        elif a.command == "resolve":
+            from .worker import desktop_lock
+            with desktop_lock(a.db):
+                store.resolve_action(a.task_id, a.resolution)
+            print(json.dumps({"task_id": a.task_id, "resolution": a.resolution}))
+        elif a.command == "remember":
+            print(json.dumps({"memory_id": store.remember(a.content)}))
+        elif a.command == "memories":
+            print(json.dumps(store.memories(), indent=2))
+        elif a.command == "forget":
+            print(json.dumps({"deleted": store.forget(a.memory_id)}))
+        else:
+            from .agent import Runtime
+            from .models import from_env
+            from .reliability import ApprovalGate, terminal_approver
+            from .worker import desktop_lock, work
+            router = from_env()
+            if router is None:
+                print("Set CUABOSS_REASONING_MODEL and/or CUABOSS_FAST_MODEL.")
+                return 2
+            desk = Desktop()
+            desk.perceiver = _build_perceiver(desk, a.omniparser_url)
+            runtime = Runtime(desk, router, store, gate=ApprovalGate(terminal_approver))
+            try:
+                results = work(runtime, once=a.once, db_path=a.db,
+                               on_result=lambda r: print(json.dumps(r.to_dict(), default=str), flush=True))
+            except KeyboardInterrupt:
+                return 130
+            return 0 if all(r.status == "done" for r in results) else 1
+        return 0
+    finally:
+        store.close()
 
 
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv and argv[0] == "run":
         return run_cmd(argv[1:])
+    if argv and argv[0] == "task":
+        return task_cmd(argv[1:])
     if argv and argv[0] == "bench":
         from .bench import main as bench_main
         return bench_main(argv[1:])
