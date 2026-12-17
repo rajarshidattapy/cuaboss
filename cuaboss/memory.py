@@ -7,6 +7,7 @@ the next pending milestone so the loop continues instead of restarting.
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import threading
 import time
@@ -26,6 +27,13 @@ CREATE TABLE IF NOT EXISTS actions(
   tool TEXT, args TEXT, ok INTEGER, result TEXT, latency_ms REAL, attempt INTEGER DEFAULT 1, ts REAL);
 CREATE TABLE IF NOT EXISTS checkpoints(
   id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL, name TEXT, state TEXT, ts REAL);
+CREATE TABLE IF NOT EXISTS action_intents(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL, milestone_id INTEGER NOT NULL,
+  tool TEXT NOT NULL, args TEXT NOT NULL, step_index INTEGER, status TEXT NOT NULL,
+  created REAL NOT NULL, updated REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS ix_intents ON action_intents(task_id, status);
+CREATE TABLE IF NOT EXISTS memories(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, content TEXT NOT NULL, created REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS ix_ms ON milestones(task_id, parent_id, ord);
 CREATE INDEX IF NOT EXISTS ix_act ON actions(task_id, id);
 """
@@ -57,11 +65,11 @@ class TaskStore:
             return [dict(r) for r in self.db.execute(sql, args).fetchall()]
 
     # tasks
-    def create_task(self, goal: str, meta: Optional[dict] = None) -> str:
+    def create_task(self, goal: str, meta: Optional[dict] = None, status: str = "running") -> str:
         tid = uuid.uuid4().hex[:12]
         now = time.time()
         self._x("INSERT INTO tasks(id,goal,status,created,updated,meta) VALUES(?,?,?,?,?,?)",
-                (tid, goal, "running", now, now, json.dumps(meta or {})))
+                (tid, goal, status, now, now, json.dumps(meta or {})))
         return tid
 
     def get_task(self, tid: str) -> Optional[dict]:
@@ -72,9 +80,10 @@ class TaskStore:
         self._x("UPDATE tasks SET status=?, summary=COALESCE(NULLIF(?,''),summary), updated=? WHERE id=?",
                 (status, summary, time.time(), tid))
 
-    def recover(self) -> List[str]:
+    def recover(self, task_id: Optional[str] = None) -> List[str]:
         """Call on startup: tasks left `running` by a crashed process become `interrupted`."""
-        ids = [r["id"] for r in self._q("SELECT id FROM tasks WHERE status='running'")]
+        ids = [r["id"] for r in self._q("SELECT id FROM tasks WHERE status='running'" +
+               (" AND id=?" if task_id else ""), (task_id,) if task_id else ())]
         for i in ids:
             self.set_task_status(i, "interrupted")
             self._x("UPDATE milestones SET status='pending' WHERE task_id=? AND status='active'", (i,))
@@ -84,6 +93,31 @@ class TaskStore:
         if status:
             return self._q("SELECT * FROM tasks WHERE status=? ORDER BY created", (status,))
         return self._q("SELECT * FROM tasks ORDER BY created")
+
+    def next_queued(self) -> Optional[dict]:
+        rows = self._q("SELECT * FROM tasks WHERE status IN ('queued','running') ORDER BY created LIMIT 1")
+        return rows[0] if rows else None
+
+    def remember(self, content: str) -> int:
+        if not content.strip():
+            raise ValueError("memory cannot be empty")
+        return self._x("INSERT INTO memories(content,created) VALUES(?,?)", (content.strip(), time.time())).lastrowid
+
+    def memories(self) -> List[dict]:
+        return self._q("SELECT * FROM memories ORDER BY id DESC")
+
+    def forget(self, memory_id: int) -> bool:
+        return self._x("DELETE FROM memories WHERE id=?", (memory_id,)).rowcount > 0
+
+    def recall(self, query: str, limit: int = 8) -> List[dict]:
+        words = set(re.findall(r"[a-z0-9]{3,}", query.lower()))
+        ranked = []
+        for row in self.memories():
+            score = len(words.intersection(re.findall(r"[a-z0-9]{3,}", row["content"].lower())))
+            if score:
+                ranked.append((score, row["id"], row))
+        ranked.sort(key=lambda x: (x[0], x[1]), reverse=True)
+        return [row for _, _, row in ranked[:limit]]
 
     # milestones (tree)
     def add_milestone(self, tid: str, title: str, criteria: str = "", steps: Optional[list] = None,
@@ -105,8 +139,18 @@ class TaskStore:
 
     def replace_pending(self, tid: str, plan: List[dict]):
         """Dynamic replanning: drop everything not yet finished and append the new plan."""
-        self._x("DELETE FROM milestones WHERE task_id=? AND status IN ('pending','active','failed')", (tid,))
-        self.add_plan(tid, plan)
+        with self._lock, self.db:
+            self.db.execute("UPDATE milestones SET parent_id=NULL WHERE task_id=? AND status IN ('done','skipped') "
+                            "AND parent_id IN (SELECT id FROM milestones WHERE task_id=? AND status NOT IN ('done','skipped'))", (tid, tid))
+            self.db.execute("DELETE FROM milestones WHERE task_id=? AND status NOT IN ('done','skipped')", (tid,))
+            self._add_plan_transaction(tid, plan)
+
+    def _add_plan_transaction(self, tid, plan, parent_id=None):
+        for m in plan:
+            n = self.db.execute("SELECT COUNT(*) FROM milestones WHERE task_id=? AND parent_id IS ?", (tid, parent_id)).fetchone()[0]
+            cur = self.db.execute("INSERT INTO milestones(task_id,parent_id,ord,title,criteria,steps,updated) VALUES(?,?,?,?,?,?,?)",
+                                  (tid, parent_id, n, m["title"], m.get("criteria", ""), json.dumps(m.get("steps") or []), time.time()))
+            self._add_plan_transaction(tid, m.get("children") or [], cur.lastrowid)
 
     def milestones(self, tid: str) -> List[dict]:
         rows = self._q("SELECT * FROM milestones WHERE task_id=? ORDER BY id", (tid,))
@@ -179,6 +223,50 @@ class TaskStore:
 
     def action_count(self, tid: str) -> int:
         return self._q("SELECT COUNT(*) c FROM actions WHERE task_id=?", (tid,))[0]["c"]
+
+    def begin_action(self, tid: str, mid: int, tool: str, args: dict, step_index: Optional[int]) -> int:
+        now = time.time()
+        return self._x("INSERT INTO action_intents(task_id,milestone_id,tool,args,step_index,status,created,updated) "
+                       "VALUES(?,?,?,?,?,'started',?,?)",
+                       (tid, mid, tool, json.dumps(args, default=str), step_index, now, now)).lastrowid
+
+    def pending_action(self, tid: str) -> Optional[dict]:
+        rows = self._q("SELECT * FROM action_intents WHERE task_id=? AND status='started' ORDER BY id LIMIT 1", (tid,))
+        if rows:
+            rows[0]["args"] = json.loads(rows[0]["args"])
+        return rows[0] if rows else None
+
+    def finish_action(self, intent_id: int, ok: bool, result: str, latency_ms: float, attempt: int):
+        """Commit the action result and fixed-step cursor together."""
+        with self._lock, self.db:
+            row = self.db.execute("SELECT * FROM action_intents WHERE id=? AND status='started'", (intent_id,)).fetchone()
+            if row is None:
+                raise ValueError("action is not pending")
+            n = self.db.execute("SELECT COUNT(*) FROM actions WHERE task_id=?", (row["task_id"],)).fetchone()[0]
+            self.db.execute("INSERT INTO actions(task_id,milestone_id,seq,tool,args,ok,result,latency_ms,attempt,ts) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                            (row["task_id"], row["milestone_id"], n + 1, row["tool"], row["args"], int(ok), result[:2000], latency_ms, attempt, time.time()))
+            if ok and row["step_index"] is not None:
+                self.db.execute("INSERT INTO checkpoints(task_id,name,state,ts) VALUES(?,?,?,?)",
+                                (row["task_id"], f"step:{row['milestone_id']}", json.dumps({"i": row["step_index"] + 1}), time.time()))
+            self.db.execute("UPDATE action_intents SET status=?,updated=? WHERE id=?", ("done" if ok else "failed", time.time(), intent_id))
+
+    def resolve_action(self, tid: str, resolution: str):
+        """Resolve an uncertain action after inspecting the desktop: retry or completed."""
+        if resolution not in ("retry", "completed"):
+            raise ValueError("resolution must be 'retry' or 'completed'")
+        with self._lock, self.db:
+            row = self.db.execute("SELECT * FROM action_intents WHERE task_id=? AND status='started' ORDER BY id LIMIT 1", (tid,)).fetchone()
+            if row is None:
+                raise ValueError("task has no uncertain action")
+            if resolution == "completed" and row["step_index"] is not None:
+                self.db.execute("INSERT INTO checkpoints(task_id,name,state,ts) VALUES(?,?,?,?)",
+                                (tid, f"step:{row['milestone_id']}", json.dumps({"i": row["step_index"] + 1}), time.time()))
+            n = self.db.execute("SELECT COUNT(*) FROM actions WHERE task_id=?", (tid,)).fetchone()[0]
+            self.db.execute("INSERT INTO actions(task_id,milestone_id,seq,tool,args,ok,result,latency_ms,attempt,ts) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                            (tid, row["milestone_id"], n + 1, row["tool"], row["args"], int(resolution == "completed"),
+                             f"manually resolved: {resolution}", 0, 1, time.time()))
+            self.db.execute("UPDATE action_intents SET status=?,updated=? WHERE id=?", (resolution, time.time(), row["id"]))
+            self.db.execute("UPDATE tasks SET status='queued',updated=? WHERE id=? AND status='blocked'", (time.time(), tid))
 
     # checkpoints
     def checkpoint(self, tid: str, name: str, state: dict) -> int:

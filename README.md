@@ -61,7 +61,22 @@ cuaboss is still the same MCP + OpenAPI bridge, with every original tool and sch
 
 **Semantic targeting.** `find_element`, `click_element`, `type_into`, `ui_elements` resolve "Save button" through accessibility trees (Windows UIA, macOS AX, Linux AT-SPI), OCR (pytesseract) and visual grounding (OmniParser, via `--omniparser-url` or an in-process callable), ranked with accessibility first. `type_into` confirms keyboard focus when the backend reports it and refuses to type if a dialog covers the field.
 
-**Long-horizon runtime.** `cuaboss run "goal"` plans milestones once, executes steps with postconditions, retries locally with backoff, asks a reasoning model to diagnose only after a local retry fails, replans when the plan is wrong, and verifies completion with a separate verifier prompt. State lives in SQLite (`~/.cuaboss/tasks.db`): milestones form a tree, every action is logged, and `cuaboss run --resume TASK_ID` continues after a crash from the failing step. Budgets cap actions, retries and replans.
+**Long-horizon runtime.** `cuaboss run "goal"` plans milestones, executes actions with postconditions, retries and replans, and verifies completion. State lives in SQLite (`~/.cuaboss/tasks.db`): milestones form a tree, actions are journaled, and budgets cap actions, retries and replans. Use `cuaboss run --resume TASK_ID` to resume a task.
+
+The MCP bridge does not run this autonomous loop for a connected assistant: the assistant controls the sequence of tool calls and its own context. The local runtime requires configured models and an explicit `cuaboss run` or task worker.
+
+For an asynchronous local queue, use:
+
+```sh
+cuaboss task submit "your goal"
+cuaboss task work                 # run queued tasks until interrupted
+cuaboss task work --once          # run at most one task
+cuaboss task status TASK_ID
+```
+
+If the process stops or an action times out before its outcome is recorded, the task blocks on resume. Inspect the desktop and use `cuaboss task resolve TASK_ID completed` if the action succeeded, or `cuaboss task resolve TASK_ID retry` if it did not. Resolution queues a blocked task for the worker. Exactly-once desktop actions cannot be guaranteed: a timed-out call can still be running, so ensure it has stopped before resolving it. CLI workers sharing a database use an OS lock to serialize desktop work; this is not a distributed lease and does not coordinate separate databases or external MCP clients.
+
+Save optional cross-task context with `cuaboss task remember "..."`; `cuaboss task memories` lists it and `cuaboss task forget ID` removes it. Relevant saved text is recalled by keyword for planning and acting. This simple local recall is not Omega Memory's reconstructive retrieval.
 
 **Model routing.** Model-agnostic: reasoning tier (plan, replan, diagnose, verify) and fast tier (choose next batch). Set `CUABOSS_REASONING_MODEL` and `CUABOSS_FAST_MODEL` to `anthropic:<model>`, `openai:<model>` or `ollama:<model>` (any OpenAI-compatible server via `CUABOSS_*_BASE_URL`), or pass your own callable in Python. Steps that already name a tool run with no model call.
 

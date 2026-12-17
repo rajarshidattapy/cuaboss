@@ -60,10 +60,34 @@ def test_restart_resumes_mid_task_without_redoing_work(tmp_path):
     assert rt.store.get_task(tid)["status"] == "running"  # died without finalising
     done_before = len([m for m in rt.store.milestones(tid) if m["status"] == "done"])
     rt2, model2 = make_runtime(d, store=TaskStore(path))
+    blocked = rt2.run("", task_id=tid)
+    assert blocked.status == "blocked" and "uncertain action" in blocked.summary
+    rt2.store.resolve_action(tid, "retry")  # this test knows the injected crash happened before the click
     res = rt2.run("", task_id=tid)
     assert res.status == "done" and d.notes == notes(5)  # no duplicates, nothing skipped
     assert "plan" not in model2.calls  # resumed the stored plan instead of replanning
     assert done_before >= 2
+
+
+def test_crash_after_action_requires_resolution_before_continuing(tmp_path):
+    path = str(tmp_path / "tasks.db")
+    d = MockDesktop()
+    click = d.click
+    def crash_after_click(*args, **kwargs):
+        click(*args, **kwargs)
+        raise Crash()
+    d.click = crash_after_click
+    rt = Runtime(d, store=TaskStore(path), config=Config(verify_final=False))
+    with pytest.raises(Crash):
+        rt.run("open editor", plan=[{"title": "open", "steps": [{"tool": "click", "args": {"x": 30, "y": 30}}]}])
+    tid = rt.store.list_tasks()[0]["id"]
+    d.click = click
+    rt2 = Runtime(d, store=TaskStore(path), config=Config(verify_final=False))
+    assert rt2.run("", task_id=tid).status == "blocked"
+    assert len(d.log) == 1 and d.scene == "editor"
+    rt2.store.resolve_action(tid, "completed")
+    assert rt2.run("", task_id=tid).status == "done"
+    assert len(d.log) == 1
 
 
 def test_cancellation_stops_the_run_and_marks_task():
@@ -131,6 +155,15 @@ def test_action_budget_is_enforced():
     rt, _ = make_runtime(d, config=Config(max_actions=7, verify_milestones=False))
     res = rt.run(goal_for(5))
     assert res.status == "failed" and "budget" in res.summary
+    assert res.actions == 7
+
+
+def test_action_budget_is_enforced_inside_a_single_batch():
+    d = MockDesktop(**FAST)
+    rt = Runtime(d, config=Config(max_actions=2, verify_final=False))
+    plan = [{"title": "many", "steps": [{"tool": "type", "args": {"text": "a"}} for _ in range(5)]}]
+    res = rt.run("type", plan=plan)
+    assert res.status == "failed" and res.actions == 2
 
 
 def test_fixed_steps_need_no_model_at_all():
